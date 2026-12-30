@@ -26,9 +26,6 @@ uint8_t gdfu_radio_profile(void);
 int gdfu_radio_tx_start(const uint8_t *data, size_t length);
 int gdfu_radio_tx_start_ex(const uint8_t *data, size_t length, bool fast);
 int gdfu_radio_tx_poll(void);
-// Wait up to timeout_us for TX_DONE, then start RX at once. GDFU_RADIO_DONE when listening,
-// GDFU_RADIO_PENDING if the frame is still going out (poll as before), else an error.
-int gdfu_radio_tx_then_rx(uint32_t timeout_us);
 int gdfu_radio_rx_start(void);
 // DONE: frame copied, *length and *rssi set. PENDING: still listening (CRC
 // failures restart RX silently). ERROR: chip or buffer problem; RX stopped.

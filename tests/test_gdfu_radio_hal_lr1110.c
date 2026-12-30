@@ -110,11 +110,6 @@ int main(void)
   assert(memcmp(last(LR_SET_RF_FREQUENCY), "\x02\x0B\x33\xCF\xB3\xD0", 6) == 0);
   assert(memcmp(last(0x020F), "\x02\x0F\x00\x01\xE8\x48\x09\x0A\x00\x00\x7A\x12", 12) == 0);
   assert(last(0x0210)[2] == 0 && last(0x0210)[3] == 48u);
-  s_log_count = 0;
-  assert(gdfu_radio_tx_then_rx(100u) == GDFU_RADIO_PENDING && count(LR_SET_RX) == 0);
-  s_dio1 = true;
-  assert(gdfu_radio_tx_then_rx(100u) == GDFU_RADIO_DONE && count(LR_SET_RX) == 1);
-  s_dio1 = false;
   assert(gdfu_radio_configure(3u, 10u) == 0);
   s_log_count = 0;
 

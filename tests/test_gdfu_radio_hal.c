@@ -308,14 +308,6 @@ int main(void)
   pp = find_cmd(SX_SET_PACKET_PARAMS);
   assert(pp != NULL && pp[2] == 48u && pp[7] == 71u);
 
-  // Immediate listen: still pending without TX_DONE, else RX starts in the same call.
-  reset_log();
-  assert(gdfu_radio_tx_then_rx(100u) == GDFU_RADIO_PENDING);
-  assert(count_cmd(SX_SET_RX) == 0);
-  s_dio1 = true;
-  assert(gdfu_radio_tx_then_rx(100u) == GDFU_RADIO_DONE);
-  assert(count_cmd(SX_SET_RX) == 1);
-
   // Back on profile 1: 32-bit preamble, 187.2 kHz.
   s_dio1 = false;
   reset_log();

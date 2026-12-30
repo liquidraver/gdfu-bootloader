@@ -47,8 +47,6 @@ int gdfu_radio_tx_poll(void)
   s_tx_active = false;
   return GDFU_RADIO_DONE;
 }
-static int s_spin_calls; // immediate listen after TX, used off the fast link on profile 2
-int gdfu_radio_tx_then_rx(uint32_t timeout_us) { (void) timeout_us; s_spin_calls++; return GDFU_RADIO_PENDING; }
 static int s_rx_start_rc = 0;
 static int s_rx_start_calls = 0;
 int gdfu_radio_rx_start(void)
@@ -438,7 +436,7 @@ static uint64_t bring_up_fast(bool target_agrees)
   // The offer rides on SET_TX_POWER, still with the old timing.
   f = last_tx();
   assert(f.type == GDFU_PKT_SET_TX_POWER && f.length == 2 && f.payload[0] == GDFU_DEFAULT_TX_POWER_DBM && f.payload[1] == GDFU_CAP_FAST_LINK);
-  assert(!s_tx_fast && s_spin_calls > 0); // old timing: listens at once for this fork's older targets
+  assert(!s_tx_fast);
   finish_tx();
   const uint8_t agreed = GDFU_CAP_FAST_LINK;
   inject(GDFU_PKT_ACK, 0xAABBCCDDu, sid, f.sequence, 0, &agreed, target_agrees ? 1 : 0);
@@ -476,7 +474,6 @@ static void test_fast_link_bursts_with_one_ack(void)
 {
   reset_all();
   uint64_t sid = bring_up_fast(true);
-  int const spins = s_spin_calls;
   uint8_t chunk[192];
   memset(chunk, 0x5A, sizeof(chunk));
   gdfu_proxy_write(GDFU_CHAR_DATA_STREAM, chunk, 14); // init packet
@@ -486,7 +483,6 @@ static void test_fast_link_bursts_with_one_ack(void)
   gdfu_proxy_poll(++now);
   gdfu_frame_t f = last_tx();
   assert(f.type == GDFU_PKT_DATA && f.offset == 0 && f.flags == 0 && s_tx_fast);
-  assert(s_spin_calls == spins); // fast link: the main loop has 3 ms to start listening
   int before = s_tx_count;
   finish_tx();
   assert(s_tx_count == before);

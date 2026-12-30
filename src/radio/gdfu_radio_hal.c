@@ -242,20 +242,6 @@ int gdfu_radio_tx_poll(void)
   return GDFU_RADIO_DONE;
 }
 
-int gdfu_radio_tx_then_rx(uint32_t timeout_us)
-{
-  // Spin on TX_DONE and enter RX at once, instead of waiting for the caller's next poll: the peer
-  // answers about a millisecond after the frame ends.
-  for (uint32_t waited = 0; waited < timeout_us; waited += 20u)
-  {
-    int const r = gdfu_radio_tx_poll();
-    if (r == GDFU_RADIO_DONE) return gdfu_radio_rx_start();
-    if (r != GDFU_RADIO_PENDING) return r;
-    gdfu_port_delay_us(20u);
-  }
-  return GDFU_RADIO_PENDING;
-}
-
 int gdfu_radio_rx_start(void)
 {
   s_listening = false;

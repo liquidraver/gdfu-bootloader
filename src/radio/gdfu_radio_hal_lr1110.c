@@ -172,16 +172,6 @@ int gdfu_radio_tx_poll(void)
   return GDFU_RADIO_DONE;
 }
 
-int gdfu_radio_tx_then_rx(uint32_t timeout_us)
-{
-  for (uint32_t waited = 0; waited < timeout_us; waited += 20u)
-  {
-    if (gdfu_radio_tx_poll() == GDFU_RADIO_DONE) return gdfu_radio_rx_start();
-    gdfu_port_delay_us(20u);
-  }
-  return GDFU_RADIO_PENDING;
-}
-
 int gdfu_radio_rx_start(void)
 {
   standby(true);

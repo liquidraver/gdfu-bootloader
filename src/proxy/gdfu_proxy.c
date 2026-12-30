@@ -19,7 +19,6 @@
 #define ERROR_SESSION 4u      // session expired
 #define ERROR_MALFORMED 5u
 #define ERROR_RADIO 13u
-#define PROXY_TX_SPIN_MS 40u         // longest frame airtime plus margin
 #define DISCOVERY_REPUBLISH_MS 1000u
 #define RX_FAILS_BEFORE_REINIT 50u // same as the ESP32 proxy
 
@@ -158,14 +157,6 @@ static bool op_arm(void)
   gdfu_proxy_note_sent(&s_state, s_op_seq);
   s_op_stage = STAGE_TX;
   s_op_deadline = s_now + s_op_timeout_ms;
-  // Off the fast link, a target with an older build of this fork (up to 2026-12-18) answers within
-  // about a millisecond on profile 2, and the main loop (BLE, screen redraws) can be tens of ms late:
-  // listen the moment the frame is out. Fast link targets wait GDFU_FAST_TURNAROUND_US instead.
-  if (!s_fast && s_profile == GDFU_PROFILE_ID_868)
-  {
-    s_op_deadline += PROXY_TX_SPIN_MS; // s_now is from before the frame went out
-    if (gdfu_radio_tx_then_rx(PROXY_TX_SPIN_MS * 1000u) == GDFU_RADIO_DONE) s_op_stage = STAGE_ACK;
-  }
   return true;
 }
 

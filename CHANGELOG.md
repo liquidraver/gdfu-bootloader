@@ -22,6 +22,7 @@ All notable changes to this project are documented in this file. Format inspired
 - Every board now transmits at 22 dBm by default, repeaters and Companion Bootloaders alike, instead of 10 dBm. The app can still lower it for a session. On a RAK3401 with the RAK13302 1 W module that is the module's full output, as with MeshCore.
 - Profile 2 (the `_868` packages) is now a Hungarian profile on 869.250 MHz: a 250 kHz channel at 125 kbps instead of 864.1 MHz at 80 kbps, so frames take about a third less time on air. It only talks to proxies and Companion Bootloaders built from this fork. Profiles 1 and 3 are unchanged. Check the band's limits before you transmit.
 - The Companion Bootloader now starts on profile 2 (869.250 MHz) instead of 433 MHz, so no profile pick is needed in the app. The app can still switch it for the session.
+- The Companion Bootloader no longer has the special timing for repeaters with this fork's builds up to 2026-12-18. Update those repeaters over USB.
 - RAK3401 (`wiscore_rak3401`) with the RAK13302 1 W module: the bootloader now applies MeshCore's SKY66122 receive register patch (`0x08B5`).
 - Repeater builds refuse to retune the radio to another band at runtime; the band is fixed when the bootloader is built and only a new bootloader image changes it. The TX power floor of 10 dBm is asserted at compile time. The Companion Bootloader keeps following the app's profile and power.
 - The target refuses bootloader-only packages (`_nosd.zip`) over radio with NACK 8, before it erases anything. Over radio, use the `_s140` package. It installs the SoftDevice and the bootloader and erases the firmware. `_nosd.zip` remains the USB serial path, and that path keeps the firmware. Bootloaders 2026.12.2 and 2026.12.3 accepted `_nosd.zip` over radio and then rejected it at the end with NACK 15 whenever DFU had installed the firmware.
@@ -49,6 +50,7 @@ All notable changes to this project are documented in this file. Format inspired
 - A repeater whose radio fails to start in radio DFU no longer hangs in the bootloader with no radio, no USB and no timeout until someone resets it. It retries three times, then resets: into its firmware if it has one, otherwise into the USB window.
 - A USB bootloader-only update no longer writes the staged image over ZephCore's settings. The staging area ends at `0xD0000` instead of `0xD4000`. When the firmware leaves less than one bootloader of free flash below that address, the update erases the firmware, as before.
 - SX1262 boards now calibrate image rejection for the band they use on the 433 and 868 MHz profiles. Before, 433 MHz used the 868 MHz calibration values, and the 868 MHz calibration range stopped just below the 864.1 MHz profile frequency. A bench test at 433 MHz showed no significant change in reception.
+- The Companion Bootloader no longer freezes while a USB cable is connected. Before, a short drop of the USB power could stop it until a reset: it closed the connection and disappeared from Bluetooth. Seen on the T1000-E.
 
 ## [2026.12.3] - 2026-12-13
 

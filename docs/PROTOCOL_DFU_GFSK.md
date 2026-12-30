@@ -154,7 +154,7 @@ Fast link lasts for one session. `ABORT`, `FINISH`, a timeout and every other re
 
 ### Radio timing
 
-The figures here were measured at 80 kbps. On this fork's profile 2 a full `DATA` frame takes about 15 ms instead of 23.5 ms; the turnaround times are the same. Profile 2 bootloaders from this fork built up to 2026-12-18 do not announce the fast link and answer about 1 ms after a frame, so off the fast link the Companion Bootloader starts listening on profile 2 the moment its frame is out.
+The figures here were measured at 80 kbps. On this fork's profile 2 a full `DATA` frame takes about 15 ms instead of 23.5 ms; the turnaround times are the same.
 
 Every radio that supports the fast link keeps its TCXO running in every state except sleep, so it is ready to receive about 0.1 ms after its own transmission. Older peers are not, and need about 6 ms. To keep them working, a new radio transmits with the old timing (`STDBY_RC` before `SetTx`, so the TCXO restarts first) unless the session runs on the fast link. On the fast link:
 
