@@ -22,6 +22,7 @@ uint32_t gdfu_port_micros(void)
     static uint32_t us;
     return us += 100u;
 }
+bool gdfu_port_busy(void) { return false; }
 bool gdfu_port_dio1(void) { return false; }
 void gdfu_port_front_end_rx(bool on) { (void) on; }
 

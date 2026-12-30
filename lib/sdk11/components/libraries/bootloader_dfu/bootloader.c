@@ -49,6 +49,7 @@ typedef enum
 
 static pstorage_handle_t        m_bootsettings_handle;  /**< Pstorage handle to use for registration and identifying the bootloader module on subsequent calls to the pstorage module for load and store of bootloader setting in flash. */
 static bootloader_status_t      m_update_status;        /**< Current update status for the bootloader module to ensure correct behaviour when updating settings and when update completes. */
+static bool m_dfu_ota;              /**< Transport of the running DFU session: true = OTA (radio/BLE), false = USB serial. */
 static bool m_cancel_timeout_on_usb; /**< If set the timeout is cancelled when USB is enumerated. Otherwise, the timeout is only cancelled when DFU update is started. */
 
 APP_TIMER_DEF( _dfu_startup_timer );
@@ -275,7 +276,8 @@ void bootloader_dfu_update_process(dfu_update_status_t update_status)
     // Timeout has occurred. Close the connection with the DFU Controller.
     uint32_t err_code;
 #if defined(GFSK_DFU_REPEATER) && (GFSK_DFU_REPEATER == 1)
-    err_code = dfu_transport_radio_close();
+    // The repeater runs USB serial DFU too (double-reset, magics, no-app USB rescue).
+    err_code = m_dfu_ota ? dfu_transport_radio_close() : dfu_transport_serial_close();
 #elif defined(GFSK_DFU_COMPANION) && (GFSK_DFU_COMPANION == 1)
     err_code = dfu_transport_serial_close(); // proxy build only runs USB DFU through here
 #else
@@ -331,6 +333,9 @@ uint32_t bootloader_dfu_start(bool ota, uint32_t timeout_ms, bool cancel_timeout
   uint32_t err_code;
 
   m_cancel_timeout_on_usb = cancel_timeout_on_usb && !ota;
+  m_dfu_ota = ota;
+  // A boot can run two sessions (no-app USB rescue, then radio): start each one clean.
+  m_update_status = BOOTLOADER_UPDATING;
 
   // Clear swap if banked update is used.
   err_code = dfu_init();

@@ -47,13 +47,14 @@ static uint8_t s_standby[2] = { SX1262_SET_STANDBY, 0x01 };
 static uint8_t s_standby_rc[2] = { SX1262_SET_STANDBY, 0x00 };
 static bool s_listening;     // continuous RX restarted after a received frame
 static uint32_t s_rx_done_us; // when the last frame was read
+static uint16_t s_preamble_bits = GDFU_PREAMBLE_BITS;
 static uint8_t s_clear_irq[3] = { SX1262_CLEAR_IRQ_STATUS, 0xFF, 0xFF };
 
 static int set_packet_params(uint8_t payload_len)
 {
   uint8_t pkt_params[10] = {
     SX1262_SET_PACKET_PARAMS,
-    0x00, 0x20, // 32-bit preamble
+    (uint8_t)(s_preamble_bits >> 8), (uint8_t) s_preamble_bits, // preamble length in bits
     0x05,       // preamble detector 16 bits
     0x10,       // sync word 16 bits
     0x00,       // no address filtering
@@ -68,6 +69,8 @@ static int set_packet_params(uint8_t payload_len)
 int gdfu_radio_set_tx_power(uint8_t dbm)
 {
   if (!gdfu_tx_power_valid(dbm)) return -1;
+  // The protocol range is 10-22; a board with an external PA transmits at most its own cap.
+  if (dbm > GDFU_BOARD_MAX_TX_POWER_DBM) dbm = GDFU_BOARD_MAX_TX_POWER_DBM;
   // The requested power is the output power. A board whose front end has an
   // external PA declares its gain in SX1262_PA_TX_GAIN_DB (board.mk); the chip
   // is then driven lower by that gain. SetTxParams takes a signed byte, so
@@ -88,26 +91,40 @@ uint8_t gdfu_radio_profile(void)
   return s_profile;
 }
 
+// Number of the gdfu_radio_configure step that failed last (0 = none), plus the BUSY pin at that
+// moment: lets a board without a debugger show where radio set-up stops.
+uint8_t gdfu_radio_config_fail_step;
+uint8_t gdfu_radio_config_fail_busy;
+static int config_fail(uint8_t step)
+{
+  gdfu_radio_config_fail_step = step;
+  gdfu_radio_config_fail_busy = gdfu_port_busy() ? 1u : 0u;
+  return -1;
+}
+
 int gdfu_radio_configure(uint8_t profile, uint8_t tx_power_dbm)
 {
-  if (!gdfu_profile_valid(profile) || !gdfu_tx_power_valid(tx_power_dbm)) return -1;
+  gdfu_radio_config_fail_step = 0;
+  if (!gdfu_profile_valid(profile) || !gdfu_tx_power_valid(tx_power_dbm)) return config_fail(1);
 #if defined(GFSK_DFU_REPEATER) && GFSK_DFU_REPEATER
   // A repeater's band is fixed when it is built (the package name carries it). No frame and no
   // caller retunes it at runtime; only a new bootloader image changes the band. The companion
   // build follows the app's RADIO_CONFIG instead.
-  if (profile != GDFU_PROFILE) return -1;
+  if (profile != GDFU_PROFILE) return config_fail(2);
 #endif
-  if (gdfu_port_init() != 0) return -1;
+  if (gdfu_port_init() != 0) return config_fail(3);
   s_profile = profile;
   s_tx_power = tx_power_dbm;
+  gdfu_modulation_t const modulation = gdfu_profile_modulation(profile);
 
   s_listening = false;
-  if (gdfu_port_cmd_write(s_standby_rc, sizeof(s_standby_rc)) != 0) return -1;
+  s_preamble_bits = modulation.preamble_bits;
+  if (gdfu_port_cmd_write(s_standby_rc, sizeof(s_standby_rc)) != 0) return config_fail(4);
 
   uint8_t tcxo[5] = { SX1262_SET_DIO3_AS_TCXO, 0x02, 0x00, 0x01, 0x40 }; // 1.8 V, 5 ms
-  if (gdfu_port_cmd_write(tcxo, sizeof(tcxo)) != 0) return -1;
+  if (gdfu_port_cmd_write(tcxo, sizeof(tcxo)) != 0) return config_fail(5);
   uint8_t rfsw[2] = { SX1262_SET_DIO2_AS_RF_SWITCH, 0x01 };
-  if (gdfu_port_cmd_write(rfsw, sizeof(rfsw)) != 0) return -1;
+  if (gdfu_port_cmd_write(rfsw, sizeof(rfsw)) != 0) return config_fail(6);
 
   uint8_t cal[2] = { SX1262_CALIBRATE, 0x7F };
   gdfu_port_cmd_write(cal, sizeof(cal));
@@ -119,37 +136,37 @@ int gdfu_radio_configure(uint8_t profile, uint8_t tx_power_dbm)
   gdfu_port_delay_ms(5);
 
   uint8_t pkt_type[2] = { SX1262_SET_PACKET_TYPE, 0x00 };
-  if (gdfu_port_cmd_write(pkt_type, sizeof(pkt_type)) != 0) return -1;
+  if (gdfu_port_cmd_write(pkt_type, sizeof(pkt_type)) != 0) return config_fail(7);
   // After TX_DONE the chip falls back to STDBY_XOSC instead of STDBY_RC, so
   // the TCXO keeps running into the next RX.
   uint8_t fallback[2] = { SX1262_SET_RX_TX_FALLBACK_MODE, 0x30 };
-  if (gdfu_port_cmd_write(fallback, sizeof(fallback)) != 0) return -1;
+  if (gdfu_port_cmd_write(fallback, sizeof(fallback)) != 0) return config_fail(16);
 
   uint32_t rf_freq = gdfu_profile_rf_reg(gdfu_profile_frequency_hz(profile));
   uint8_t freq_cmd[5] = {
     SX1262_SET_RF_FREQUENCY,
     (uint8_t)(rf_freq >> 24), (uint8_t)(rf_freq >> 16), (uint8_t)(rf_freq >> 8), (uint8_t) rf_freq,
   };
-  if (gdfu_port_cmd_write(freq_cmd, sizeof(freq_cmd)) != 0) return -1;
+  if (gdfu_port_cmd_write(freq_cmd, sizeof(freq_cmd)) != 0) return config_fail(8);
 
   uint8_t pa[5] = { SX1262_SET_PA_CONFIG, 0x04, 0x07, 0x00, 0x01 };
-  if (gdfu_port_cmd_write(pa, sizeof(pa)) != 0) return -1;
-  if (gdfu_radio_set_tx_power(tx_power_dbm) != 0) return -1;
+  if (gdfu_port_cmd_write(pa, sizeof(pa)) != 0) return config_fail(9);
+  if (gdfu_radio_set_tx_power(tx_power_dbm) != 0) return config_fail(10);
 
-  uint32_t br = (32u * 32000000u) / GDFU_BITRATE_BPS;
-  uint32_t fdev = ((uint64_t) GDFU_DEVIATION_HZ << 25) / 32000000u;
+  uint32_t br = (32u * 32000000u) / modulation.bitrate_bps;
+  uint32_t fdev = ((uint64_t) modulation.deviation_hz << 25) / 32000000u;
   uint8_t mod[9] = {
     SX1262_SET_MODULATION_PARAMS,
     (uint8_t)(br >> 16), (uint8_t)(br >> 8), (uint8_t) br,
     0x09,  // Gaussian BT 0.5
-    0x12,  // rxBw = 187.2 kHz DSB (SX126X_GFSK_BW_187200), all profiles
+    modulation.rx_bandwidth_reg,  // rxBw, DSB: 0x12 = 187.2 kHz, 0x0A = 234.3 kHz
     (uint8_t)(fdev >> 16), (uint8_t)(fdev >> 8), (uint8_t) fdev,
   };
-  if (gdfu_port_cmd_write(mod, sizeof(mod)) != 0) return -1;
-  if (set_packet_params(0xFF) != 0) return -1;
+  if (gdfu_port_cmd_write(mod, sizeof(mod)) != 0) return config_fail(11);
+  if (set_packet_params(0xFF) != 0) return config_fail(12);
 
   uint8_t sync[6] = { SX1262_WRITE_REGISTER, 0x06, 0xC0, 0x13, 0x37, 0x00 };
-  if (gdfu_port_cmd_write(sync, sizeof(sync)) != 0) return -1;
+  if (gdfu_port_cmd_write(sync, sizeof(sync)) != 0) return config_fail(13);
 
   // TX modulation workaround (Semtech errata for GFSK): set bit 2 of
   // SX126X_REG_SENSITIVITY_CONFIG (0x0889), else the TX signal is corrupt.
@@ -165,13 +182,25 @@ int gdfu_radio_configure(uint8_t profile, uint8_t tx_power_dbm)
     uint8_t cmd[4] = { SX1262_WRITE_REGISTER, 0x08, 0xAC, 0x96 };
     gdfu_port_cmd_write(cmd, sizeof(cmd));
   }
+#ifdef SX1262_REG_PATCH_08B5
+  // Undocumented register 0x08B5 bit 0, set by MeshCore (SX126X_REGISTER_PATCH) on boards with an
+  // external FEM in the RX path, e.g. the RAK13302's SKY66122. Effect unmeasured.
+  {
+    uint8_t rdcmd[3] = { SX1262_READ_REGISTER, 0x08, 0xB5 };
+    uint8_t rsp[2] = {0};
+    gdfu_port_cmd_read(rdcmd, sizeof(rdcmd), rsp, sizeof(rsp));
+    uint8_t wrcmd[4] = { SX1262_WRITE_REGISTER, 0x08, 0xB5, (uint8_t)(rsp[1] | 0x01) };
+    gdfu_port_cmd_write(wrcmd, sizeof(wrcmd));
+  }
+#endif
 
   uint8_t base[3] = { SX1262_SET_BUFFER_BASE_ADDRESS, 0x00, 0x00 };
-  if (gdfu_port_cmd_write(base, sizeof(base)) != 0) return -1;
+  if (gdfu_port_cmd_write(base, sizeof(base)) != 0) return config_fail(14);
 
   // IRQ mask and DIO1: TX_DONE | RX_DONE | CRC_ERR | TIMEOUT
   uint8_t irq[9] = { SX1262_SET_DIO_IRQ_PARAMS, 0x02, 0x43, 0x02, 0x43, 0x00, 0x00, 0x00, 0x00 };
-  return gdfu_port_cmd_write(irq, sizeof(irq));
+  if (gdfu_port_cmd_write(irq, sizeof(irq)) != 0) return config_fail(15);
+  return 0;
 }
 
 int gdfu_radio_tx_start_ex(const uint8_t *data, size_t length, bool fast)
@@ -211,6 +240,20 @@ int gdfu_radio_tx_poll(void)
   gdfu_port_cmd_write(s_clear_irq, sizeof(s_clear_irq));
   gdfu_port_cmd_write(s_standby, sizeof(s_standby));
   return GDFU_RADIO_DONE;
+}
+
+int gdfu_radio_tx_then_rx(uint32_t timeout_us)
+{
+  // Spin on TX_DONE and enter RX at once, instead of waiting for the caller's next poll: the peer
+  // answers about a millisecond after the frame ends.
+  for (uint32_t waited = 0; waited < timeout_us; waited += 20u)
+  {
+    int const r = gdfu_radio_tx_poll();
+    if (r == GDFU_RADIO_DONE) return gdfu_radio_rx_start();
+    if (r != GDFU_RADIO_PENDING) return r;
+    gdfu_port_delay_us(20u);
+  }
+  return GDFU_RADIO_PENDING;
 }
 
 int gdfu_radio_rx_start(void)

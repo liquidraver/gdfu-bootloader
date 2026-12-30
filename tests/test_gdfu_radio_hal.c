@@ -20,6 +20,9 @@
 #define SX_SET_DIO3_AS_TCXO 0x97
 #define SX_SET_TX_PARAMS 0x8E
 #define SX_SET_FALLBACK 0x93
+#define SX_SET_MODULATION_PARAMS 0x8B
+#define SX_SET_PACKET_PARAMS 0x8C
+#define SX_WRITE_REGISTER 0x0D
 
 static uint8_t s_log[64][8];
 static size_t s_log_len[64];
@@ -38,6 +41,7 @@ static uint32_t s_us; // fake clock: every read advances it 100 us
 void gdfu_port_delay_ms(uint32_t ms) { s_us += ms * 1000u; }
 void gdfu_port_delay_us(uint32_t us) { s_us += us; }
 uint32_t gdfu_port_micros(void) { return s_us += 100u; }
+bool gdfu_port_busy(void) { return false; }
 bool gdfu_port_dio1(void) { return s_dio1; }
 void gdfu_port_front_end_rx(bool on) { (void) on; }
 
@@ -131,7 +135,8 @@ int main(void)
   reset_log();
   gdfu_radio_recover();
   const uint8_t *txp = find_cmd(SX_SET_TX_PARAMS);
-  assert(txp != NULL && txp[1] == chip_dbm(GDFU_DEFAULT_TX_POWER_DBM));
+  // The default, held to the board cap when a build sets one below it.
+  assert(txp != NULL && txp[1] == chip_dbm(GDFU_DEFAULT_TX_POWER_DBM < GDFU_BOARD_MAX_TX_POWER_DBM ? GDFU_DEFAULT_TX_POWER_DBM : GDFU_BOARD_MAX_TX_POWER_DBM));
 
   // TX: too long is rejected; otherwise pending until DIO1, then standby.
   uint8_t frame[256];
@@ -287,6 +292,59 @@ int main(void)
   gdfu_radio_sleep();
   sb = find_cmd(SX_SET_STANDBY);
   assert(sb != NULL && sb[1] == 0x00);
+
+  // Profile 2 (Hungary): 125 kbps in 234.3 kHz, 48-bit preamble on every frame.
+  reset_log();
+  assert(gdfu_radio_configure(2u, 10u) == 0);
+  const uint8_t *mod = find_cmd(SX_SET_MODULATION_PARAMS);
+  assert(mod != NULL && mod[4] == 0x09 && mod[5] == 0x0A);
+  uint32_t br = ((uint32_t) mod[1] << 16) | ((uint32_t) mod[2] << 8) | mod[3];
+  assert(br == 32u * 32000000u / 125000u);
+  const uint8_t *pp = find_cmd(SX_SET_PACKET_PARAMS);
+  assert(pp != NULL && pp[1] == 0x00 && pp[2] == 48u);
+  reset_log();
+  s_dio1 = false;
+  assert(gdfu_radio_tx_start(frame, 71u) == 0);
+  pp = find_cmd(SX_SET_PACKET_PARAMS);
+  assert(pp != NULL && pp[2] == 48u && pp[7] == 71u);
+
+  // Immediate listen: still pending without TX_DONE, else RX starts in the same call.
+  reset_log();
+  assert(gdfu_radio_tx_then_rx(100u) == GDFU_RADIO_PENDING);
+  assert(count_cmd(SX_SET_RX) == 0);
+  s_dio1 = true;
+  assert(gdfu_radio_tx_then_rx(100u) == GDFU_RADIO_DONE);
+  assert(count_cmd(SX_SET_RX) == 1);
+
+  // Back on profile 1: 32-bit preamble, 187.2 kHz.
+  s_dio1 = false;
+  reset_log();
+  assert(gdfu_radio_configure(1u, 10u) == 0);
+  mod = find_cmd(SX_SET_MODULATION_PARAMS);
+  pp = find_cmd(SX_SET_PACKET_PARAMS);
+  assert(mod != NULL && mod[5] == 0x12 && pp != NULL && pp[2] == 32u);
+
+  // A failed set-up step is recorded for the proxy screen, and cleared by the next good one.
+  s_fail_write = SX_SET_MODULATION_PARAMS;
+  assert(gdfu_radio_configure(1u, 10u) == -1 && gdfu_radio_config_fail_step == 11u);
+  s_fail_write = 0;
+  assert(gdfu_radio_configure(1u, 10u) == 0 && gdfu_radio_config_fail_step == 0u);
+
+  // A board TX cap clamps any valid request; out-of-range requests are still refused.
+  reset_log();
+  assert(gdfu_radio_set_tx_power(22u) == 0);
+  txp = find_cmd(SX_SET_TX_PARAMS);
+  assert(txp != NULL && txp[1] == chip_dbm(GDFU_BOARD_MAX_TX_POWER_DBM));
+  assert(gdfu_radio_set_tx_power(23u) == -1);
+
+#ifdef SX1262_REG_PATCH_08B5
+  reset_log();
+  assert(gdfu_radio_configure(1u, 10u) == 0);
+  bool patched = false;
+  for (size_t i = 0; i < s_log_count; ++i)
+    if (s_log[i][0] == SX_WRITE_REGISTER && s_log[i][1] == 0x08 && s_log[i][2] == 0xB5 && (s_log[i][3] & 0x01)) patched = true;
+  assert(patched);
+#endif
 
   puts("gdfu_radio_hal ok");
   return 0;

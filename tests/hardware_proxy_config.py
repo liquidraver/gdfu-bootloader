@@ -7,7 +7,7 @@ from bleak import BleakClient
 async def main(address):
     prefix = "7e4c2a10-8b31-4f9d-a600-00000000"
     async with BleakClient(address) as client:
-        for profile, frequency in ((2, 864100000), (3, 915000000), (1, 433175000)):
+        for profile, frequency in ((2, 869250000), (3, 915000000), (1, 433175000)):
             await client.write_gatt_char(prefix + "0010", bytes([profile]), response=True)
             value = await client.read_gatt_char(prefix + "0010")
             assert len(value) == 18, (profile, value.hex())

@@ -39,7 +39,7 @@
 // Radio profile label, white on the black strip under the bottom bar (GFSK builds only). Default matches gdfu_config.h (433).
 #if defined(GFSK_DFU_REPEATER) && (GFSK_DFU_REPEATER == 1)
 #if defined(GDFU_PROFILE) && (GDFU_PROFILE == 2)
-#define PROFILE_TEXT "864.1 MHz"
+#define PROFILE_TEXT "869.25 MHz"
 #elif defined(GDFU_PROFILE) && (GDFU_PROFILE == 3)
 #define PROFILE_TEXT "915 MHz"
 #else
@@ -356,6 +356,8 @@ void screen_draw_ble(void) {
 #include "ble_proxy.h"
 #include "gdfu_proxy.h"
 #include "screen_proxy_logic.h"
+extern uint8_t gdfu_radio_config_fail_step; // gdfu_radio_hal.c
+extern uint8_t gdfu_radio_config_fail_busy;
 
 // Live proxy page, the ESP32 proxy OLED layout (1x on a 128x64 OLED, 2x on a 240x135 TFT):
 //   title band | STATE*TARGET | (spacer) | freq bw | QUEUE:n/8 ERR:n | progress bar
@@ -428,6 +430,11 @@ static void draw_proxy_page(const gdfu_proxy_status_t* st) {
   if (st->last_error) {
     p = put_str(p, "ERR ");
     p = put_uint(p, st->last_error, 1);
+    if (gdfu_radio_config_fail_step) { // radio set-up: which step, and the BUSY line then
+      p = put_str(p, " S");
+      p = put_uint(p, gdfu_radio_config_fail_step, 1);
+      p = put_str(p, gdfu_radio_config_fail_busy ? "B" : "");
+    }
   } else {
     p = put_str(p, st->flashing ? "FLASHING" : st->target_id ? "READY" : "IDLE");
   }
@@ -508,6 +515,7 @@ void screen_proxy_tick(uint32_t now_ms) {
   // air or its ACK is due, or the ACK is missed and the chunk waits 2 s.
   if (st.rf_busy) return;
   st.rf_busy = false;
+  st.busy = false;
   bool const dirty = first || memcmp(&st, &shown, sizeof(st)) != 0;
   bool const streaming = st.flashing;
   if (!screen_proxy_should_redraw(dirty, streaming && !first, last_ms, now_ms)) return;

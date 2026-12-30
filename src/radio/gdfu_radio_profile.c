@@ -2,13 +2,26 @@
 
 static const uint32_t s_frequency_hz[] = {
   [GDFU_PROFILE_ID_433] = 433175000u,
-  [GDFU_PROFILE_ID_868] = 864100000u,
+  [GDFU_PROFILE_ID_868] = 869250000u, // Hungary, 250 kHz channel 869.125-869.375 MHz
   [GDFU_PROFILE_ID_915] = 915000000u,
 };
 
 bool gdfu_profile_valid(uint8_t profile)
 {
   return profile >= GDFU_PROFILE_MIN && profile <= GDFU_PROFILE_ID_915;
+}
+
+gdfu_modulation_t gdfu_profile_modulation(uint8_t profile)
+{
+  if (profile == GDFU_PROFILE_ID_868)
+  {
+    // 125 kbps, +-31.25 kHz (h = 0.5): ~190 kHz occupied. rxBw 234.3 kHz (0x0A) leaves room for
+    // both ends' crystal error. The 48-bit preamble lasts about as long as 32 bits do at 80 kbps.
+    return (gdfu_modulation_t){ GDFU_HU_BITRATE_BPS, GDFU_HU_DEVIATION_HZ, GDFU_RX_BANDWIDTH_868_HZ, 0x0A,
+                                GDFU_HU_PREAMBLE_BITS };
+  }
+  return (gdfu_modulation_t){ GDFU_BITRATE_BPS, GDFU_DEVIATION_HZ, GDFU_RX_BANDWIDTH_433_HZ, 0x12,
+                              GDFU_PREAMBLE_BITS };
 }
 
 uint32_t gdfu_profile_frequency_hz(uint8_t profile)

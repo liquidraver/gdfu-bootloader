@@ -47,6 +47,8 @@ int gdfu_radio_tx_poll(void)
   s_tx_active = false;
   return GDFU_RADIO_DONE;
 }
+static int s_spin_calls; // immediate listen after TX, used off the fast link on profile 2
+int gdfu_radio_tx_then_rx(uint32_t timeout_us) { (void) timeout_us; s_spin_calls++; return GDFU_RADIO_PENDING; }
 static int s_rx_start_rc = 0;
 static int s_rx_start_calls = 0;
 int gdfu_radio_rx_start(void)
@@ -179,7 +181,7 @@ static uint64_t bring_up_streaming(uint32_t total_bytes)
   inject(GDFU_PKT_ACK, 0xAABBCCDDu, sid, f.sequence, 0, NULL, 0);
 
   f = last_tx();
-  assert(f.type == GDFU_PKT_SET_TX_POWER && f.length == 1 && f.payload[0] == 10);
+  assert(f.type == GDFU_PKT_SET_TX_POWER && f.length == 1 && f.payload[0] == GDFU_DEFAULT_TX_POWER_DBM);
   finish_tx();
   inject(GDFU_PKT_ACK, 0xAABBCCDDu, sid, f.sequence, 0, NULL, 0);
   assert(status_byte() == GDFU_PROXY_STATUS_STREAMING);
@@ -213,11 +215,11 @@ static void test_reads_match_contract(void)
 
   uint8_t cfg[18];
   assert(gdfu_proxy_read(GDFU_CHAR_RADIO_CONFIG, cfg, sizeof(cfg)) == 18);
-  assert(cfg[0] == 1 && be32(&cfg[1]) == 433175000u && cfg[5] == 10);
-  assert(be32(&cfg[6]) == 80000u && be32(&cfg[10]) == 28000u && be32(&cfg[14]) == 187200u);
+  assert(cfg[0] == GDFU_PROFILE_ID_868 && be32(&cfg[1]) == 869250000u && cfg[5] == GDFU_DEFAULT_TX_POWER_DBM);
+  assert(be32(&cfg[6]) == 125000u && be32(&cfg[10]) == 31250u && be32(&cfg[14]) == 234300u); // profile 2 (HU)
 
   uint8_t pw;
-  assert(gdfu_proxy_read(GDFU_CHAR_TX_POWER, &pw, 1) == 1 && pw == 10);
+  assert(gdfu_proxy_read(GDFU_CHAR_TX_POWER, &pw, 1) == 1 && pw == GDFU_DEFAULT_TX_POWER_DBM);
 
   uint8_t disc[GDFU_PROXY_DISCOVERY_MAX_LEN];
   assert(gdfu_proxy_read(GDFU_CHAR_DISCOVERY, disc, sizeof(disc)) == 1 && disc[0] == 0);
@@ -235,7 +237,7 @@ static void test_discovery_entries_and_ttl(void)
   uint8_t disc[GDFU_PROXY_DISCOVERY_MAX_LEN];
   size_t n = gdfu_proxy_read(GDFU_CHAR_DISCOVERY, disc, sizeof(disc));
   assert(n == 1 + 10 && disc[0] == 1);
-  assert(be32(&disc[1]) == 0x01020304u && disc[5] == 1 && (int8_t) disc[6] == -70);
+  assert(be32(&disc[1]) == 0x01020304u && disc[5] == GDFU_PROFILE_ID_868 && (int8_t) disc[6] == -70);
   assert(((disc[7] << 8) | disc[8]) == 15); // ttl_s
   assert(disc[9] == 1);                     // board trailer
   assert(disc[10] == 0);                    // capabilities trailer: none in a 1-byte BEACON
@@ -283,7 +285,7 @@ static void test_rejected_inputs_change_nothing(void)
   assert(last_error() == 2 && s_configure_calls == calls);
   uint8_t pw;
   gdfu_proxy_read(GDFU_CHAR_TX_POWER, &pw, 1);
-  assert(pw == 10);
+  assert(pw == GDFU_DEFAULT_TX_POWER_DBM);
 
   // Valid profile write reconfigures; bandwidth/frequency follow.
   uint8_t p2[1] = { 2 };
@@ -291,7 +293,8 @@ static void test_rejected_inputs_change_nothing(void)
   assert(s_configure_calls == calls + 1 && s_profile == 2);
   uint8_t cfg[18];
   gdfu_proxy_read(GDFU_CHAR_RADIO_CONFIG, cfg, sizeof(cfg));
-  assert(cfg[0] == 2 && be32(&cfg[1]) == 864100000u);
+  assert(cfg[0] == 2 && be32(&cfg[1]) == 869250000u);
+  assert(be32(&cfg[6]) == 125000u && be32(&cfg[10]) == 31250u && be32(&cfg[14]) == 234300u);
   assert(s_rx_active); // listening resumed on the new profile
 
   // HAL failure on a power write rolls back and reports radio error 13.
@@ -301,7 +304,7 @@ static void test_rejected_inputs_change_nothing(void)
   gdfu_proxy_write(GDFU_CHAR_TX_POWER, &p20, 1);
   assert(last_error() == 13);
   gdfu_proxy_read(GDFU_CHAR_TX_POWER, &pw, 1);
-  assert(pw == 10);
+  assert(pw == GDFU_DEFAULT_TX_POWER_DBM);
   s_configure_rc = 0;
 }
 
@@ -434,8 +437,8 @@ static uint64_t bring_up_fast(bool target_agrees)
 
   // The offer rides on SET_TX_POWER, still with the old timing.
   f = last_tx();
-  assert(f.type == GDFU_PKT_SET_TX_POWER && f.length == 2 && f.payload[0] == 10 && f.payload[1] == GDFU_CAP_FAST_LINK);
-  assert(!s_tx_fast);
+  assert(f.type == GDFU_PKT_SET_TX_POWER && f.length == 2 && f.payload[0] == GDFU_DEFAULT_TX_POWER_DBM && f.payload[1] == GDFU_CAP_FAST_LINK);
+  assert(!s_tx_fast && s_spin_calls > 0); // old timing: listens at once for this fork's older targets
   finish_tx();
   const uint8_t agreed = GDFU_CAP_FAST_LINK;
   inject(GDFU_PKT_ACK, 0xAABBCCDDu, sid, f.sequence, 0, &agreed, target_agrees ? 1 : 0);
@@ -473,6 +476,7 @@ static void test_fast_link_bursts_with_one_ack(void)
 {
   reset_all();
   uint64_t sid = bring_up_fast(true);
+  int const spins = s_spin_calls;
   uint8_t chunk[192];
   memset(chunk, 0x5A, sizeof(chunk));
   gdfu_proxy_write(GDFU_CHAR_DATA_STREAM, chunk, 14); // init packet
@@ -482,6 +486,7 @@ static void test_fast_link_bursts_with_one_ack(void)
   gdfu_proxy_poll(++now);
   gdfu_frame_t f = last_tx();
   assert(f.type == GDFU_PKT_DATA && f.offset == 0 && f.flags == 0 && s_tx_fast);
+  assert(s_spin_calls == spins); // fast link: the main loop has 3 ms to start listening
   int before = s_tx_count;
   finish_tx();
   assert(s_tx_count == before);
@@ -878,13 +883,13 @@ static void test_config_write_during_session_is_busy(void)
   reset_all();
   bring_up_streaming(0);
   int calls = s_configure_calls;
-  uint8_t p2 = 2;
+  uint8_t p2 = GDFU_PROFILE_ID_915; // any profile other than the default
   gdfu_proxy_write(GDFU_CHAR_RADIO_CONFIG, &p2, 1);
-  assert(s_configure_calls == calls && s_profile == 1);
+  assert(s_configure_calls == calls && s_profile == GDFU_PROFILE_ID_868);
   assert(status_byte() == GDFU_PROXY_STATUS_BUSY);
   uint8_t pw = 12;
   gdfu_proxy_write(GDFU_CHAR_TX_POWER, &pw, 1);
-  assert(s_configure_calls == calls && s_power == 10);
+  assert(s_configure_calls == calls && s_power == GDFU_DEFAULT_TX_POWER_DBM);
 }
 
 static void test_status_reports_flashing_and_rf_busy(void)
@@ -945,13 +950,13 @@ static void test_reboot_to_app_only_when_idle(void)
   gdfu_proxy_write(GDFU_CHAR_COMMAND, start, sizeof(start));
   gdfu_proxy_poll(++now);
   assert(s_tx_count == tx && status_byte() == GDFU_PROXY_STATUS_BUSY);
-  uint8_t profile = 2, power = 14;
+  uint8_t profile = GDFU_PROFILE_ID_915, power = 14; // a profile other than the default
   gdfu_proxy_write(GDFU_CHAR_RADIO_CONFIG, &profile, 1);
   assert(status_byte() == GDFU_PROXY_STATUS_BUSY);
   gdfu_proxy_write(GDFU_CHAR_TX_POWER, &power, 1);
   assert(status_byte() == GDFU_PROXY_STATUS_BUSY);
   uint8_t rc[18];
-  assert(gdfu_proxy_read(GDFU_CHAR_RADIO_CONFIG, rc, sizeof(rc)) == 18 && rc[0] == 1);
+  assert(gdfu_proxy_read(GDFU_CHAR_RADIO_CONFIG, rc, sizeof(rc)) == 18 && rc[0] == GDFU_PROXY_DEFAULT_PROFILE);
   assert(gdfu_proxy_reboot_requested());
 
   reset_all();
@@ -970,7 +975,7 @@ static void break_receiver(void)
 static void test_idle_rx_failures_reinit_radio(void)
 {
   reset_all();
-  uint8_t profile = 2, power = 14;
+  uint8_t profile = GDFU_PROFILE_ID_915, power = 14; // a profile other than the default
   gdfu_proxy_write(GDFU_CHAR_RADIO_CONFIG, &profile, 1);
   gdfu_proxy_write(GDFU_CHAR_TX_POWER, &power, 1);
   gdfu_proxy_poll(++now);
@@ -983,7 +988,7 @@ static void test_idle_rx_failures_reinit_radio(void)
   s_profile = s_power = 0;
   tick(1);
   assert(s_configure_calls == calls + 1); // the 50th
-  assert(s_profile == 2 && s_power == 14);
+  assert(s_profile == GDFU_PROFILE_ID_915 && s_power == 14);
   tick(49);
   assert(s_configure_calls == calls + 1); // the count starts again
   tick(1);

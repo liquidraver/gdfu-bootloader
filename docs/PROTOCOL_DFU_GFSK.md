@@ -15,26 +15,26 @@ Without a key the link is unauthenticated: any device in range can observe beaco
 | ID | Name | Frequency | Evidence |
 |---:|---|---|---|
 | 1 | `GDFU_PROFILE_ID_433` | 433.175 MHz | Live-validated end to end on hardware. |
-| 2 | `GDFU_PROFILE_ID_868` | 864.100 MHz | Buildable and selectable at compile time. No end-to-end or regulatory evidence; parity with 433.175 MHz is not claimed. |
+| 2 | `GDFU_PROFILE_ID_868` | 869.250 MHz | **This fork only:** Hungarian 250 kHz channel (869.125–869.375 MHz), 125 kbps. Not compatible with upstream profile 2 (864.100 MHz, 80 kbps): both ends must run this fork. One update passed on hardware (2026-12-18), before the fast link was merged; check the band's power and duty-cycle limits before use. |
 | 3 | `GDFU_PROFILE_ID_915` | 915.000 MHz | Buildable and selectable at compile time. No end-to-end or regulatory evidence. |
 
-All profiles use the same modulation. A target accepts `START` only on its compiled profile (header byte 6 must equal it). Regional regulatory compliance for any frequency is the deployer's responsibility; no band-specific claim is made here.
+Profiles 1 and 3 use the same modulation; profile 2 has its own (table below). A target accepts `START` only on its compiled profile (header byte 6 must equal it). Regional regulatory compliance for any frequency is the deployer's responsibility; no band-specific claim is made here.
 
 | Parameter | Profile 1 | Profile 2 |
 |---|---|---|
-| Modulation | GFSK, 80,000 bit/s, ±28 kHz deviation, Gaussian BT 0.5 | GFSK, 80,000 bit/s, ±28 kHz deviation, Gaussian BT 0.5 |
-| RX bandwidth | 187.2 kHz | 187.2 kHz |
-| Preamble | 32 bits, 16-bit detector |
+| Modulation | GFSK, 80,000 bit/s, ±28 kHz deviation, Gaussian BT 0.5 | GFSK, 125,000 bit/s, ±31.25 kHz deviation, Gaussian BT 0.5 |
+| RX bandwidth | 187.2 kHz | 234.3 kHz |
+| Preamble | 32 bits, 16-bit detector | 48 bits transmitted, 16-bit detector |
 | Sync word | 16 bits, `0x13 0x37` |
 | Packet mode | Variable length |
 | PHY CRC | 2 bytes, non-inverted (SX126x register defaults: init `0x1D0F`, polynomial `0x1021`; not overridden in software) |
 | Whitening | Enabled (`0x01`), SX126x default seed (not overridden) |
-| Default TX power | 10 dBm (compiled into both ends) |
+| Default TX power | 22 dBm in this fork, 10 dBm upstream (compiled into both ends) |
 | PA | SX1262 `SetPaConfig 0x04 0x07 0x00 0x01`, power via `SetTxParams` |
 
 Both ends apply the mandatory SX126x TX modulation errata workaround (register `0x0889` bit 2) and RX gain boost (`0x08AC = 0x96`). `CalibrateImage` uses the 430–440 MHz coefficients for profile 1 and the 863–870 MHz coefficients for profile 2.
 
-TX power is session-bound: the proxy sends `SET_TX_POWER` with one unsigned byte, 10–22 inclusive, after the `START` ACK. A second byte, when present, offers the fast link (see Fast link). The target applies it only while a receiving session is active and reverts to the compiled 10 dBm default on every recovery. It changes TX power only, never profile or frequency.
+TX power is session-bound: the proxy sends `SET_TX_POWER` with one unsigned byte, 10–22 inclusive, after the `START` ACK. A second byte, when present, offers the fast link (see Fast link). A build can cap what a board transmits (`GDFU_BOARD_MAX_TX_POWER_DBM`, unset on every board in this fork); a higher request is applied at the cap and still ACKed. The target applies it only while a receiving session is active and reverts to the compiled default (22 dBm in this fork) on every recovery. It changes TX power only, never profile or frequency.
 
 ## PHY packet versus GDFU frame
 
@@ -116,7 +116,7 @@ The `BEACON` payload carries this ID. Each board sets `GDFU_BOARD_ID` in `src/bo
 - `DATA` is accepted only at `offset == confirmed_offset`. A duplicate of the most recent `DATA` (same sequence and offset) is re-ACKed without a flash write or progress advance. Other unexpected offsets or sequences answer `NACK` 6 and never alter flash state. On a fast link the target answers an unexpected offset with an `ACK` carrying its confirmed offset instead, so the proxy resends from there.
 - The first `DATA` at offset zero carries the Nordic init packet. Later `DATA` carries application bytes and must have a payload length that is a multiple of 4; senders pad the final chunk with `0xFF`.
 - `FINISH`: the target verifies the final image CRC16 and the metadata. Success answers `ACK`, activates the image, and reboots into the application. Failure answers `NACK` 9 and recovers.
-- `ABORT`: the target answers `ACK` and recovers. Recovery clears volatile session state, invalidates image markers, reapplies the compiled 10 dBm default, and returns to advertising for a fresh offset-zero `START`.
+- `ABORT`: the target answers `ACK` and recovers. Recovery clears volatile session state, invalidates image markers, reapplies the compiled default TX power (22 dBm in this fork), and returns to advertising for a fresh offset-zero `START`.
 
 ## Timing and retries
 
@@ -153,6 +153,8 @@ The fast link makes two changes. Both ends must support it, and the proxy turns 
 Fast link lasts for one session. `ABORT`, `FINISH`, a timeout and every other recovery end it.
 
 ### Radio timing
+
+The figures here were measured at 80 kbps. On this fork's profile 2 a full `DATA` frame takes about 15 ms instead of 23.5 ms; the turnaround times are the same. Profile 2 bootloaders from this fork built up to 2026-12-18 do not announce the fast link and answer about 1 ms after a frame, so off the fast link the Companion Bootloader starts listening on profile 2 the moment its frame is out.
 
 Every radio that supports the fast link keeps its TCXO running in every state except sleep, so it is ready to receive about 0.1 ms after its own transmission. Older peers are not, and need about 6 ms. To keep them working, a new radio transmits with the old timing (`STDBY_RC` before `SetTx`, so the TCXO restarts first) unless the session runs on the fast link. On the fast link:
 

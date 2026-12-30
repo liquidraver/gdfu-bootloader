@@ -83,5 +83,7 @@
 #define SX1262_POWER_EN_PIN   _PINNUM(0, 21)
 // WB_IO2: 3V3_S rail and the RAK13302 5 V boost that supplies the SKY66122 PA.
 #define SX1262_PA_SUPPLY_EN_PIN _PINNUM(1, 2)
+// MeshCore's SX126X_REGISTER_PATCH for the SKY66122 FEM (0x08B5 bit 0).
+#define SX1262_REG_PATCH_08B5 1
 
 #endif // _WISCORE_RAK3401_BOARD_H

@@ -71,6 +71,7 @@
 #include "ble_proxy.h"
 #include "gdfu_proxy.h"
 #include "gdfu_radio_hal.h"
+#include "proxy_exit_logic.h"
 #include "nrf_wdt.h"
 extern uint32_t board_millis(void);
 #endif
@@ -152,6 +153,26 @@ uint32_t* dbl_reset_mem = ((uint32_t*) DFU_DBL_RESET_MEM);
 bool _ota_dfu = false;
 bool _ota_connected = false;
 bool _sd_inited = false;
+
+#if (defined(GFSK_DFU_REPEATER) && (GFSK_DFU_REPEATER == 1)) || (defined(GFSK_DFU_COMPANION) && (GFSK_DFU_COMPANION == 1))
+#ifndef GDFU_USB_RESCUE_MS
+#define GDFU_USB_RESCUE_MS 60000u
+#endif
+// No valid firmware and USB power present (a host such as the Pi feeding the board): offer USB serial DFU
+// for GDFU_USB_RESCUE_MS before falling back to the radio (repeater) or the proxy (companion). Covers the
+// first install from a non-GDFU bootloader, which overwrites the start of the firmware: the host that
+// sent the bootloader can send the firmware next. The window ends early only when an update completes;
+// once a transfer has started it waits for it. Without USB power nothing changes. Returns true if run.
+static bool usb_rescue_dfu(bool valid_app) {
+  if (valid_app) return false;
+  if (!(NRF_POWER->USBREGSTATUS & POWER_USBREGSTATUS_VBUSDETECT_Msk)) return false;
+  led_state(STATE_USB_UNMOUNTED);
+  usb_init(true);
+  bootloader_dfu_start(false, GDFU_USB_RESCUE_MS, false);
+  usb_teardown();
+  return true;
+}
+#endif
 
 bool is_ota(void) {
 #if defined(GFSK_DFU) && (GFSK_DFU == 1)
@@ -344,6 +365,11 @@ static void check_dfu_mode(void) {
     // USB DFU (serial + UF2/MSC) stays available in every build: double-reset or
     // the serial/UF2 GPREGRET magics select USB instead of the GFSK radio transport.
     bool const usb_dfu = serial_only_dfu || uf2_dfu || double_reset;
+    if (!usb_dfu && usb_rescue_dfu(valid_app)) {
+      // No firmware and a host on USB: the board answered USB DFU and either got new firmware or the
+      // rescue window passed. Run the radio only if the board still has no valid firmware.
+      if (bootloader_app_is_valid()) return;
+    }
     if (usb_dfu) {
       led_state(STATE_USB_UNMOUNTED);
       usb_init(serial_only_dfu);
@@ -370,6 +396,9 @@ static void check_dfu_mode(void) {
     // Same USB recovery paths as the target build. Anything else (DFU button,
     // no valid app, app-requested OTA) runs the Companion Bootloader proxy loop until reset.
     bool const usb_dfu = serial_only_dfu || uf2_dfu || double_reset;
+    if (!usb_dfu && usb_rescue_dfu(valid_app)) {
+      if (bootloader_app_is_valid()) return; // firmware arrived over USB: boot it, no proxy
+    }
     if (usb_dfu) {
       led_state(STATE_USB_UNMOUNTED);
       usb_init(serial_only_dfu);
@@ -538,6 +567,11 @@ static void proxy_run(void) {
   gdfu_proxy_start();
   ble_proxy_init();
 
+  // The proxy never touches the local application, so this holds for the whole run.
+  bool const can_exit = bootloader_app_is_valid();
+  proxy_exit_t exit_state;
+  proxy_exit_init(&exit_state, board_millis());
+
   bool was_connected = false;
   bool reboot_timed = false; // reboot_at holds board_millis() of the REBOOT_TO_APP request
   uint32_t reboot_at = 0;
@@ -566,6 +600,14 @@ static void proxy_run(void) {
     }
 
     bool const connected = ble_proxy_connected();
+    if (can_exit) {
+      gdfu_proxy_status_t st;
+      gdfu_proxy_status(&st);
+      if (proxy_exit_due(&exit_state, board_millis(), connected, st.busy, st.updates_done > 0u,
+                         dfu_button_pressed(BUTTON_DFU))) {
+        proxy_reboot_to_app(); // back to the firmware: no DFU, no double-reset wait
+      }
+    }
     if (connected != was_connected) {
       led_state(connected ? STATE_BLE_CONNECTED : STATE_GFSK_ADVERTISING);
       was_connected = connected;

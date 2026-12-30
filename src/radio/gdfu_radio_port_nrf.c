@@ -215,6 +215,11 @@ uint32_t gdfu_port_micros(void)
   return micros;
 }
 
+bool gdfu_port_busy(void)
+{
+  return nrf_gpio_pin_read(SX1262_BUSY_PIN) != 0;
+}
+
 bool gdfu_port_dio1(void)
 {
   return nrf_gpio_pin_read(SX1262_DIO1_PIN) != 0;

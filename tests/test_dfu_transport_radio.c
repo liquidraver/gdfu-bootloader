@@ -94,7 +94,9 @@ static uint32_t s_beacon_ms[256];
 static int s_beacon_count;
 static gdfu_frame_t s_beacon; // the last one
 
-int gdfu_radio_init(void) { return 0; }
+static int s_init_fails; // radio set-ups that fail before one works
+int gdfu_radio_init(void) { return s_init_fails > 0 && s_init_fails-- > 0 ? -1 : 0; }
+void nrf_delay_ms(uint32_t ms) { (void) ms; }
 int gdfu_radio_set_tx_power(uint8_t dbm)
 {
   assert(s_power_count < 16);
@@ -988,9 +990,34 @@ static void test_no_key_is_unchanged(void)
   assert(s_beacon.length == 2 && s_challenges == 0);
 }
 
+// A radio that does not start is tried again; if it never starts the board resets, into its
+// firmware when it has one, instead of waiting without radio or USB.
+static void test_radio_start_failure_never_strands_the_board(void)
+{
+  reset();
+  s_power.GPREGRET = 0;
+  s_init_fails = 2;
+  push_empty();
+  run();
+  assert(!s_reset && s_beacon_count > 0);
+
+  for (int valid = 0; valid < 2; ++valid)
+  {
+    reset();
+    s_power.GPREGRET = 0;
+    s_app_valid = valid != 0;
+    s_reset_expected = true;
+    s_init_fails = 4;
+    run();
+    assert(s_reset && s_beacon_count == 0 && s_init_fails == 0);
+    assert(s_power.GPREGRET == (valid ? DFU_MAGIC_SKIP : 0u));
+  }
+}
+
 int main(void)
 {
   memset(&s_uicr, 0xFF, sizeof(s_uicr)); // no device key
+  test_radio_start_failure_never_strands_the_board();
   test_beacon_interval_ignores_received_frames();
   test_legacy_stop_and_wait();
   test_capability_echo();

@@ -356,7 +356,19 @@ uint32_t dfu_transport_radio_update_start(void)
 {
   if (gdfu_radio_init() != 0)
   {
-    return NRF_ERROR_INTERNAL;
+    // Never strand the board: the caller would otherwise idle in wait_for_events() forever, with no
+    // radio, no USB and no timeout. Retry, then reset: with valid firmware boot it (DFU_MAGIC_SKIP),
+    // else the next boot offers the no-firmware USB window again.
+    for (int attempt = 0; attempt < 3; attempt++)
+    {
+      nrf_delay_ms(1000);
+      if (gdfu_radio_init() == 0) break;
+      if (attempt == 2)
+      {
+        if (bootloader_app_is_valid()) NRF_POWER->GPREGRET = DFU_MAGIC_SKIP;
+        NVIC_SystemReset();
+      }
+    }
   }
 
   uint32_t target_id = get_target_id();

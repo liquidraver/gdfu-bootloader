@@ -99,10 +99,10 @@ GFSK requires an SX1262 connected using the board's `SX1262_*` pin definitions. 
 | `GDFU_PROFILE` | Frequency | Default |
 | --- | --- | --- |
 | `1` | 433.175 MHz | Yes |
-| `2` | 864.1 MHz | No |
+| `2` | 869.25 MHz (this fork: Hungary, 125 kbps, 250 kHz channel) | No |
 | `3` | 915 MHz | No |
 
-All profiles use GFSK at 80 kbps, 28 kHz deviation, 187.2 kHz RX bandwidth, and a 32-bit preamble. The proxy and bootloader must use matching settings. Select the bootloader profile at build time, for example:
+Profiles 1 and 3 use GFSK at 80 kbps, 28 kHz deviation, 187.2 kHz RX bandwidth, and a 32-bit preamble. In this fork profile 2 is a Hungarian profile: 125 kbps, 31.25 kHz deviation, 234.3 kHz RX bandwidth, a 48-bit preamble, and a radio that keeps its TCXO running between packets; it only talks to this fork's builds. See [docs/BLUELAKE_HU.md](docs/BLUELAKE_HU.md). The proxy and bootloader must use matching settings. Select the bootloader profile at build time, for example:
 
 ```bash
 make BOARD=heltec_t114 GFSK_DFU_REPEATER=1 GDFU_PROFILE=2 all
@@ -134,8 +134,11 @@ The app reads the board and band marker from the package and warns before flashi
 
 For USB, put the board in serial DFU mode (double-press reset, or let the firmware set the `GPREGRET` magic) and flash with `adafruit-nrfutil dfu serial -pkg <file>_nosd.zip -p /dev/ttyACM0 -b 115200 --singlebank`. The `update-<version>_nosd.uf2` file also works from the mounted drive but erases the firmware.
 
+**First install over a non-GDFU bootloader** (Adafruit, OTAFIX): that bootloader writes the new one over the start of the firmware, so the firmware is lost whatever tool sends the package. Settings and identity, stored higher up, survive. The new bootloader then finds no firmware and, while the board has USB power, offers USB serial DFU for 60 seconds: send the firmware `.zip` to the same port straight away (no `--touch`). After that the board runs its firmware on the GDFU bootloader. Missing the window sends the repeater to radio DFU (send the firmware from a proxy) and the Companion Bootloader to its proxy; a double-reset brings USB DFU back.
+
 ## Technical reference
 
+- Step-by-step install and radio update guide (Hungarian profile): [English](docs/COMMUNITY_GUIDE.md), [Magyar](docs/COMMUNITY_GUIDE_HU.md).
 - [GDFU RF protocol](docs/PROTOCOL_DFU_GFSK.md).
 - [GDFU authenticated transfer](docs/PROTOCOL_AUTH.md).
 - [Architecture](docs/ARCHITECTURE.md).
@@ -150,6 +153,8 @@ For USB, put the board in serial DFU mode (double-press reset, or let the firmwa
 <a id="companion-bootloader"></a>
 
 ## Companion Bootloader
+
+This fork's proxy starts on profile 2 (869.250 MHz); set `GDFU_PROXY_DEFAULT_PROFILE` to start on another. It also returns to the installed firmware by itself: hold the DFU button again while no update runs, or leave it 10 minutes with no app connected (1 minute after a completed update). ZephCore can start it from the running firmware with `start gdfu.proxy`.
 
 This bootloader is for option B, the personal radio that sends updates to other targets.
 

@@ -53,14 +53,23 @@
 // after the last one, so a round must end before that.
 #define GDFU_FINISH_ACK_TIMEOUT_MS 1000u
 #define GDFU_FINISH_MAX_TX 10u
-#define GDFU_DEFAULT_TX_POWER_DBM 10u
+#define GDFU_DEFAULT_TX_POWER_DBM 22u // this fork: full SX1262 power on every board, proxy and target
 #define GDFU_MIN_TX_POWER_DBM 10u
 #define GDFU_MAX_TX_POWER_DBM 22u
-// Floor and default are a protocol guarantee: SET_TX_POWER and the HAL refuse anything below the
-// floor, and every (re)init returns to the default. Keep the floor at 10 dBm.
+// Highest SX1262 setting this board ever transmits at. SET_TX_POWER still accepts the protocol range
+// (10-22) and the HAL clamps to this, so a proxy asking for more is not refused. No board sets it in
+// this fork (all transmit up to 22, as MeshCore's RAK3401 1 W variant does into its SKY66122); a
+// build can still cap one with GDFU_BOARD_MAX_TX_POWER_DBM=<n> on the make line.
+#ifndef GDFU_BOARD_MAX_TX_POWER_DBM
+#define GDFU_BOARD_MAX_TX_POWER_DBM GDFU_MAX_TX_POWER_DBM
+#endif
+// The floor is a protocol guarantee: SET_TX_POWER and the HAL refuse anything below it. Every
+// (re)init returns to the default. Keep the floor at 10 dBm.
 _Static_assert(GDFU_MIN_TX_POWER_DBM == 10u, "GDFU TX power floor is 10 dBm");
 _Static_assert(GDFU_DEFAULT_TX_POWER_DBM >= GDFU_MIN_TX_POWER_DBM && GDFU_DEFAULT_TX_POWER_DBM <= GDFU_MAX_TX_POWER_DBM,
                "GDFU default TX power must sit inside [min, max]");
+_Static_assert(GDFU_BOARD_MAX_TX_POWER_DBM >= GDFU_MIN_TX_POWER_DBM && GDFU_BOARD_MAX_TX_POWER_DBM <= GDFU_MAX_TX_POWER_DBM,
+               "GDFU board TX power cap must sit inside [min, max]");
 
 // With no START received in this window, a target with a valid app reboots into it.
 #ifndef GDFU_IDLE_TIMEOUT_MS
@@ -92,15 +101,25 @@ typedef enum
 #error "GDFU_PROFILE is below GDFU_PROFILE_MIN: this board does not support that band"
 #endif
 
+// Profile the Companion Bootloader proxy starts on; the app can switch it at runtime.
+// This fork starts on profile 2 (869.250 MHz, the Hungarian profile).
+#ifndef GDFU_PROXY_DEFAULT_PROFILE
+#define GDFU_PROXY_DEFAULT_PROFILE GDFU_PROFILE_ID_868
+#endif
+
 #define GDFU_RX_BANDWIDTH_433_HZ 187200u
-#define GDFU_RX_BANDWIDTH_868_HZ 187200u
+// Profile 2 is this fork's Hungarian profile: a 250 kHz channel centred on 869.250 MHz
+// (869.125-869.375), 125 kbps with +-31.25 kHz deviation, ~190 kHz occupied. It sits below the
+// MeshCore channel at 869.618 MHz. Check the band's power and duty-cycle limits before use. Both
+// ends must run this fork; upstream profile 2 is 864.1 MHz at 80 kbps.
+#define GDFU_RX_BANDWIDTH_868_HZ 234300u
 #define GDFU_RX_BANDWIDTH_915_HZ 187200u
 
 #if GDFU_PROFILE == GDFU_PROFILE_ID_433
 #define GDFU_FREQUENCY_HZ 433175000u
 #define GDFU_RX_BANDWIDTH_HZ GDFU_RX_BANDWIDTH_433_HZ
 #elif GDFU_PROFILE == GDFU_PROFILE_ID_868
-#define GDFU_FREQUENCY_HZ 864100000u
+#define GDFU_FREQUENCY_HZ 869250000u
 #define GDFU_RX_BANDWIDTH_HZ GDFU_RX_BANDWIDTH_868_HZ
 #elif GDFU_PROFILE == GDFU_PROFILE_ID_915
 #define GDFU_FREQUENCY_HZ 915000000u
@@ -109,8 +128,12 @@ typedef enum
 #error "GDFU_PROFILE must be GDFU_PROFILE_ID_433, GDFU_PROFILE_ID_868 or GDFU_PROFILE_ID_915"
 #endif
 
+// Profiles 1 and 3. Profile 2 uses the GDFU_HU_* values below.
 #define GDFU_BITRATE_BPS 80000u
 #define GDFU_DEVIATION_HZ 28000u
+#define GDFU_HU_BITRATE_BPS 125000u
+#define GDFU_HU_DEVIATION_HZ 31250u
+#define GDFU_HU_PREAMBLE_BITS 48u
 #define GDFU_PREAMBLE_BITS 32u
 
 #endif

@@ -73,7 +73,7 @@ static int clear_irq(void)
 static int set_packet_params(uint8_t payload_len)
 {
   return CMD(0x02, 0x10,
-             0x00, GDFU_PREAMBLE_BITS,
+             U16(gdfu_profile_modulation(s_profile).preamble_bits),
              0x05,        // preamble detector 16 bits
              0x10,        // sync word 16 bits
              0x00,        // no address filtering
@@ -111,6 +111,7 @@ int gdfu_radio_configure(uint8_t profile, uint8_t tx_power_dbm)
 
   uint32_t const hz = gdfu_profile_frequency_hz(profile);
   gdfu_cal_image_t const band = gdfu_profile_cal_image(profile);
+  gdfu_modulation_t const modulation = gdfu_profile_modulation(profile);
   int err = CMD(0x01, 0x10, 0x01);                   // DC/DC regulator
   // ponytail: T1000-E TCXO voltage and RF switch table; move them to board.h when a second LR1110 board comes.
   err |= CMD(0x01, 0x12, 0x0F, 0x00, 0x09, 0x0B, 0x0A, 0x00, 0x04, 0x00); // DIO5-8: enable, standby, RX, TX, TX HP, TX HF, GNSS, Wi-Fi
@@ -125,7 +126,7 @@ int gdfu_radio_configure(uint8_t profile, uint8_t tx_power_dbm)
   err |= CMD(0x02, 0x0B, U32(hz));
   err |= CMD(0x02, 0x15, 0x01, 0x01, 0x04, 0x07);    // high power PA from VBAT, +22 dBm setting
   err |= gdfu_radio_set_tx_power(tx_power_dbm);
-  err |= CMD(0x02, 0x0F, U32(GDFU_BITRATE_BPS), 0x09, 0x12, U32(GDFU_DEVIATION_HZ)); // BT 0.5, RX bandwidth 187.2 kHz
+  err |= CMD(0x02, 0x0F, U32(modulation.bitrate_bps), 0x09, modulation.rx_bandwidth_reg, U32(modulation.deviation_hz)); // BT 0.5
   err |= set_packet_params(0xFF);
   err |= CMD(0x02, 0x06, 0x13, 0x37, 0, 0, 0, 0, 0, 0);
   // The SX1262 driver uses these CRC and whitening values as chip defaults.
@@ -169,6 +170,16 @@ int gdfu_radio_tx_poll(void)
   clear_irq();
   standby(true);
   return GDFU_RADIO_DONE;
+}
+
+int gdfu_radio_tx_then_rx(uint32_t timeout_us)
+{
+  for (uint32_t waited = 0; waited < timeout_us; waited += 20u)
+  {
+    if (gdfu_radio_tx_poll() == GDFU_RADIO_DONE) return gdfu_radio_rx_start();
+    gdfu_port_delay_us(20u);
+  }
+  return GDFU_RADIO_PENDING;
 }
 
 int gdfu_radio_rx_start(void)

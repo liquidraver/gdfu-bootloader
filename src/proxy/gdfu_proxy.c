@@ -19,6 +19,7 @@
 #define ERROR_SESSION 4u      // session expired
 #define ERROR_MALFORMED 5u
 #define ERROR_RADIO 13u
+#define PROXY_TX_SPIN_MS 40u         // longest frame airtime plus margin
 #define DISCOVERY_REPUBLISH_MS 1000u
 #define RX_FAILS_BEFORE_REINIT 50u // same as the ESP32 proxy
 
@@ -33,7 +34,7 @@ typedef struct
 } chunk_t;
 
 static gdfu_proxy_state_t s_state;
-static uint8_t s_profile = GDFU_PROFILE_MIN;
+static uint8_t s_profile = GDFU_PROXY_DEFAULT_PROFILE;
 static uint8_t s_tx_power = GDFU_DEFAULT_TX_POWER_DBM;
 static bool s_radio_ready;
 static bool s_rx_active;
@@ -83,6 +84,7 @@ static uint8_t s_burst_next;    // queue index of the next frame in this burst
 static uint32_t s_burst_offset; // image offset of queue[0]
 static uint32_t s_burst_seq;    // sequence of queue[0] in this burst
 static uint8_t s_data_tx;       // DATA transmissions since the confirmed offset last moved
+static uint16_t s_updates_done; // FINISH ACKed since start
 
 static inline bool elapsed(uint32_t deadline) { return (int32_t)(s_now - deadline) >= 0; }
 
@@ -156,6 +158,14 @@ static bool op_arm(void)
   gdfu_proxy_note_sent(&s_state, s_op_seq);
   s_op_stage = STAGE_TX;
   s_op_deadline = s_now + s_op_timeout_ms;
+  // Off the fast link, a target with an older build of this fork (up to 2026-12-18) answers within
+  // about a millisecond on profile 2, and the main loop (BLE, screen redraws) can be tens of ms late:
+  // listen the moment the frame is out. Fast link targets wait GDFU_FAST_TURNAROUND_US instead.
+  if (!s_fast && s_profile == GDFU_PROFILE_ID_868)
+  {
+    s_op_deadline += PROXY_TX_SPIN_MS; // s_now is from before the frame went out
+    if (gdfu_radio_tx_then_rx(PROXY_TX_SPIN_MS * 1000u) == GDFU_RADIO_DONE) s_op_stage = STAGE_ACK;
+  }
   return true;
 }
 
@@ -539,6 +549,7 @@ static void service_command_chain(void)
         s_cmd = CMD_NONE;
         if (ok)
         {
+          s_updates_done++;
           clear_transfer();
           publish_status(GDFU_PROXY_STATUS_IDLE);
         }
@@ -660,7 +671,7 @@ void gdfu_proxy_start(void)
   s_done_cmd = 0;
   s_data_done_pending = false;
   s_tx_power = GDFU_DEFAULT_TX_POWER_DBM;
-  reinit_radio(GDFU_PROFILE_MIN);
+  if (reinit_radio(GDFU_PROXY_DEFAULT_PROFILE) != 0) s_state.last_error = ERROR_RADIO; // show it, not just IDLE
 }
 
 void gdfu_proxy_poll(uint32_t now_ms)
@@ -929,9 +940,12 @@ size_t gdfu_proxy_read(uint16_t characteristic, uint8_t *out, size_t cap)
       out[0] = s_profile;
       put_u32(&out[1], gdfu_profile_frequency_hz(s_profile));
       out[5] = s_tx_power;
-      put_u32(&out[6], GDFU_BITRATE_BPS);
-      put_u32(&out[10], GDFU_DEVIATION_HZ);
-      put_u32(&out[14], GDFU_RX_BANDWIDTH_433_HZ); // same for all profiles
+    {
+      gdfu_modulation_t const m = gdfu_profile_modulation(s_profile);
+      put_u32(&out[6], m.bitrate_bps);
+      put_u32(&out[10], m.deviation_hz);
+      put_u32(&out[14], m.rx_bandwidth_hz);
+    }
       return 18;
     case GDFU_CHAR_TX_POWER:
       if (cap < 1) return 0;
@@ -960,11 +974,13 @@ void gdfu_proxy_status(gdfu_proxy_status_t *st)
   st->target_id = s_state.selected_target;
   st->profile = s_profile;
   st->frequency_hz = gdfu_profile_frequency_hz(s_profile);
-  st->rx_bandwidth_hz = GDFU_RX_BANDWIDTH_433_HZ;
+  st->rx_bandwidth_hz = gdfu_profile_modulation(s_profile).rx_bandwidth_hz;
   st->queue_count = s_queue_count;
   st->error_count = s_error_count;
   st->confirmed_bytes = s_confirmed;
   st->total_bytes = s_total;
   st->flashing = s_state.phase == GDFU_PROXY_STREAMING;
   st->rf_busy = s_op_kind != OP_NONE;
+  st->busy = st->rf_busy || s_cmd != CMD_NONE || s_queue_count > 0 || s_state.phase != GDFU_PROXY_IDLE;
+  st->updates_done = s_updates_done;
 }

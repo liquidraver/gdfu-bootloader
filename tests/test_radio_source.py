@@ -13,8 +13,20 @@ class RadioSourceTests(unittest.TestCase):
         # TX writes raw frame at FIFO[0] without a length prefix.
         self.assertIn("tx_buf[1] = 0x00;\n  memcpy(&tx_buf[2], data, length);", source)
         self.assertIn("gdfu_port_cmd_write(tx_buf, length + 2)", source)
-        # All profiles use 187.2 kHz.
-        self.assertIn("0x12,  // rxBw = 187.2 kHz DSB", source)
+        # rxBw comes from the profile table: 187.2 kHz (0x12) for profiles 1 and 3, 234.3 kHz (0x0A)
+        # for this fork's Hungarian profile 2.
+        self.assertIn("modulation.rx_bandwidth_reg,", source)
+        profile = (Path(__file__).parents[1] / "src" / "radio" / "gdfu_radio_profile.c").read_text(encoding="utf-8")
+        self.assertIn("GDFU_RX_BANDWIDTH_433_HZ, 0x12,", profile)
+        self.assertIn("GDFU_RX_BANDWIDTH_868_HZ, 0x0A,", profile)
+
+    def test_spi_command_buffers_live_in_ram(self) -> None:
+        # SPIM EasyDMA only reads RAM: a static const command array lands in flash and every transfer from it
+        # is refused (nrfx NRFX_ERROR_INVALID_ADDR), which stopped radio set-up on hardware at its first command.
+        import re
+        for name in ("gdfu_radio_hal.c", "gdfu_radio_port_nrf.c"):
+            source = (Path(__file__).parents[1] / "src" / "radio" / name).read_text(encoding="utf-8")
+            self.assertIsNone(re.search(r"static\s+const\s+uint8_t\s+\w+\s*\[", source), name)
 
     def test_target_applies_session_bound_tx_power_only(self) -> None:
         """Target must authenticate and validate power control before changing RF power."""
